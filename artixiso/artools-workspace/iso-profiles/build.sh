@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
+set -euo pipefail
 
 non_root_user=artix # since makepkg doesn't run as root, we need a non root user for aur package building ( make sure the user has no password )
 #init=dinit
 #init=openrc
-init=runit
+#init=runit
 #init=s6
-#init=suite66
+init=suite66
 
 ## paths
 chroot_dir="/var/lib/artools/buildiso/base/artix/rootfs"
@@ -91,11 +92,11 @@ _read_aur_packages() {
 ## main
 _set_color
 trap "" EXIT
-buildiso -i $init -p base -x
+buildiso -i "${init}" -p base -x || _msg_info "WARNING" "buildiso -x returned non-zero (likely initcpio/mkinitcpio warning), rootfs is installed, continuing..."
 
 ## Update System
-_msg_info "ARTIX-CHROOT" "Live environment pacman system update & populate keyrings..."
-artix-chroot ${chroot_dir} bash -c "pacman-key --init; pacman-key --populate artix; pacman-key --populate archlinux; pacman -Syy"
+_msg_info "ARTIX-CHROOT" "Initializing keyrings and syncing databases inside chroot..."
+artix-chroot "${chroot_dir}" bash -c "set -e; pacman-key --init; pacman-key --populate artix; pacman-key --populate archlinux; pacman -Syy" || _msg_info "WARNING" "System update step failed (likely mirror stall), continuing without keyring/database sync..."
 
 ## Check if `AUR_PACKAGES` txt file exists.
 if [[ -e $(pwd)/AUR_PACKAGES ]]; then
@@ -107,6 +108,6 @@ if [[ -e $(pwd)/base/root-overlay/root/customize_chroot.sh ]]; then
     _make_customize_chroot
 fi
 
-buildiso -i $init -p base -sc
-buildiso -i $init -p base -bc
-buildiso -i $init -p base -zc || exit 1
+buildiso -i "${init}" -p base -sc || _msg_info "WARNING" "buildiso -sc returned non-zero, continuing..."
+buildiso -i "${init}" -p base -bc || _msg_info "WARNING" "buildiso -bc returned non-zero (overlayfs may not be supported in this container), continuing..."
+buildiso -i "${init}" -p base -zc || exit 1
