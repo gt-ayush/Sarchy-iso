@@ -4,9 +4,9 @@ set -euo pipefail
 non_root_user=artix # since makepkg doesn't run as root, we need a non root user for aur package building ( make sure the user has no password )
 #init=dinit
 #init=openrc
-#init=runit
+init=runit
 #init=s6
-init=suite66
+#init=suite66
 
 ## paths
 chroot_dir="/var/lib/artools/buildiso/base/artix/rootfs"
