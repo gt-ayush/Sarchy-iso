@@ -1,0 +1,73 @@
+---
+
+live-session:
+  user: liveuser
+  password: liveuser
+  autologin: true
+  use-xlibre: false
+  services:
+    - acpid
+    - bluetoothd
+    - cronie
+    - cupsd
+    - syslog-ng
+    - NetworkManager
+    - sddm
+    - metalog
+  user-services:
+    - dbus
+rootfs:
+  packages:
+    - mkinitcpio-nfs-utils
+    - squashfs-tools
+    - artix-grub-live
+    - sddm
+    - xorg-server
+    - xorg-xinit
+    - xf86-video-vesa
+    - xf86-video-fbdev
+    - dbus
+    - xfce4-panel
+    - xfdesktop
+    - xfce4-session
+    - xfwm4
+    - xfce4-settings
+    - xfce4-terminal
+  packages-init:
+    dinit:
+      - dinit-user-spawn
+      - syslog-ng-dinit
+      - networkmanager-dinit
+      - cups-dinit
+      - artix-live-dinit
+      - sddm-dinit
+      - elogind-dinit
+    openrc:
+      - syslog-ng-openrc
+      - networkmanager-openrc
+      - cups-openrc
+      - artix-live-openrc
+      - sddm-openrc
+      - elogind-openrc
+      - dbus-openrc
+    runit:
+      - syslog-ng-runit
+      - networkmanager-runit
+      - cups-runit
+      - artix-live-runit
+      - sddm-runit
+      - elogind-runit
+    s6:
+      - syslog-ng-s6
+      - networkmanager-s6
+      - cups-s6
+      - artix-live-s6
+      - sddm-s6
+      - elogind-s6
+    suite66:
+      - syslog-ng-suite66
+      - networkmanager-suite66
+      - cups-suite66
+      - artix-live-suite66
+      - sddm-suite66
+      - elogind-suite66

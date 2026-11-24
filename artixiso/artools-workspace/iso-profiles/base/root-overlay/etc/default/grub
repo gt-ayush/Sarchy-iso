@@ -18,27 +18,19 @@ GRUB_TERMINAL_INPUT="console"
 #GRUB_TERMINAL_OUTPUT="console"
 
 # The resolution used on graphical terminal
-# note that you can use only modes which your graphic card supports via VBE
-# you can see them in real GRUB with the command `vbeinfo'
-#GRUB_GFXMODE="1680x1050x8"
-GRUB_GFXMODE="1024x768,800x600"
+# note that you can use only modes which your graphic card supports
+#GRUB_GFXMODE="1024x768,800x600"
 
 # Uncomment to allow the kernel use the same resolution used by grub
 GRUB_GFXPAYLOAD_LINUX="keep"
 
-# Uncomment if you want GRUB to pass to the Linux kernel the old parameter 
-# format "root=/dev/xxx" instead of "root=/dev/disk/by-uuid/xxx" 
+# Uncomment if you want GRUB to pass the old format to the kernel
 #GRUB_DISABLE_LINUX_UUID="true"
 
 # Uncomment to disable generation of recovery mode menu entries
 GRUB_DISABLE_RECOVERY="true"
 
-# Uncomment and set to the desired menu colors.  Used by normal and wallpaper 
-# modes only.  Entries specified as foreground/background.
-export GRUB_COLOR_NORMAL="light-blue/black"
-export GRUB_COLOR_HIGHLIGHT="light-cyan/blue"
-
-# Uncomment one of them for the gfx desired, a image background or a gfxtheme
+# Uncomment one of them for the gfx desired
 #GRUB_BACKGROUND="/path/to/wallpaper"
 GRUB_THEME="/usr/share/grub/themes/artix/theme.txt"
 

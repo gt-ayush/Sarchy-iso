@@ -1,62 +1,63 @@
-#!/bin/sh
+#!/usr/bin/env bash
+set -euo pipefail
 
-if [[ $UID != 0 ]]; then
+if [[ $EUID -ne 0 ]]; then
     echo "Please run this script with sudo:"
     echo "sudo $0 $*"
     exit 1
 fi
 
-## Change ownership variables.
-_user=`echo ${SUDO_USER:-$(whoami)}`
-_gid=`echo ${SUDO_GID}`
-_group=`cat /etc/group | grep ${_gid} | cut -d: -f1 | head -1`
+_user="${SUDO_USER:-$(whoami)}"
+_gid="${SUDO_GID:-$(id -g "$_user")}"
+_group="$(getent group "$_gid" | cut -d: -f1 | head -1)"
+: "${_group:=$_user}"
 
-## iso Paths and file
-_build="$(pwd)/build/"
-_output="$(pwd)/Artix-Iso/"
+_build="$(pwd)/build"
+_output="$(pwd)/Artix-Iso"
 
-## iso filename format
-_name="artix-runit"
+_name="artix-$(grep '^init=' artixiso/artools-workspace/iso-profiles/build.sh | cut -d= -f2)"
 _version="$(date +%Y.%m.%d)"
 _arch="x86_64"
 _iso_filename="${_name}-${_version}-${_arch}.iso"
 
 _finalize_build() {
-  local _file=$(find ${_build} -type f -name "*iso")
+    local _file
+    _file="$(find "$_build" -type f -name "*.iso" | head -n 1)"
 
-  ## Change iso filename to current format
-  echo "+---------------------->>"
-  echo "[*] Move Iso '$(basename ${_file})' as '${_iso_filename}'..."
-  mkdir -p ${_output}
-  find ${_build} -type f -name "*.iso" -exec mv {} ${_output}${_iso_filename} \;
+    if [[ -z "${_file:-}" ]]; then
+        echo "[!] Error: No .iso file found in $_build" >&2
+        exit 1
+    fi
 
-  ## Change ownership
-  echo "+---------------------->>"
-  echo "[*] Change ${_output} ownership to '${_user}'..."
-  chown -R ${_user}:${_group} ${_output}
+    echo "+---------------------->>"
+    echo "[*] Move Iso '$(basename "$_file")' as '${_iso_filename}'..."
+    mkdir -p "$_output"
+    mv "$_file" "${_output}/${_iso_filename}"
 
-  ## Remove empty build directory
-  rm -rf ./build
+    echo "+---------------------->>"
+    echo "[*] Change ${_output} ownership to '${_user}:${_group}'..."
+    chown -R "${_user}:${_group}" "$_output"
+
+    rm -rf "$_build"
 }
 
-## Delete existing Artix-Iso directory from home user
 echo "+---------------------->>"
 echo "[*] Delete existing ${_output}..."
-if [[ -d ${_output} ]]; then
-  rm -rf ${_output}
-fi
+rm -rf "$_output"
 
-## Build Docker Image
 docker build -t artix-build ./
 
-if [ "$?" -ne 0 ]; then
-    exit 1
-fi
+mkdir -p "$_build" "$(pwd)/pacman-cache"
 
-## Run The Docker Image
-mkdir -p ${_build} ./pacman-cache
-docker run --privileged \
-           --mount type=bind,source="$(pwd)"/build,target=/root/artools-workspace/iso \
-           --mount type=bind,source="$(pwd)"/pacman-cache,target=/var/cache/pacman/pkg \
-           -t artix-build &&\
-           _finalize_build
+# Ensure loop devices are available inside the container for make_grub() (EFI boot image)
+modprobe loop max_loop=32 2>/dev/null || true
+
+docker run --rm --privileged \
+    --device /dev/loop-control \
+    --mount type=bind,source=/dev,target=/dev \
+    --mount type=bind,source="$_build",target=/root/artools-workspace/iso \
+    --mount type=bind,source="$(pwd)/pacman-cache",target=/var/cache/pacman/pkg \
+    --tmpfs /var/lib/artools:size=16G,mode=0755 \
+    -t artix-build
+
+_finalize_build
