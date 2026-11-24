@@ -13,9 +13,9 @@ _group="$(getent group "$_gid" | cut -d: -f1 | head -1)"
 : "${_group:=$_user}"
 
 _build="$(pwd)/build"
-_output="$(pwd)/Artix-Iso"
+_output="$(pwd)/Sarchy-Iso"
 
-_name="artix-$(grep '^init=' artixiso/artools-workspace/iso-profiles/build.sh | cut -d= -f2)"
+_name="sarchy-$(grep '^init=' sarchyiso/artools-workspace/iso-profiles/build.sh | cut -d= -f2)"
 _version="$(date +%Y.%m.%d)"
 _arch="x86_64"
 _iso_filename="${_name}-${_version}-${_arch}.iso"

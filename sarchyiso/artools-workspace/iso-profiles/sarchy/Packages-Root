@@ -1,0 +1,46 @@
+# loads by default common/packages-{base,apps}
+
+mkinitcpio-nfs-utils
+squashfs-tools
+
+artix-grub-live
+
+artix-live-@initsys@
+
+artix-archlinux-support
+
+#######################################################
+###                    SECURITY                     ###
+#######################################################
+
+nmap
+tcpdump
+whois
+dnsutils
+openssh
+gnupg
+audit
+rkhunter
+lynis
+
+#######################################################
+###                    ALCI                         ###
+#######################################################
+
+#######################################################
+###  PACKAGES THAT ARE REMOVED AFTER INSTALLATION   ###
+###             VIA CALAMARES CONFIG                ###
+#######################################################
+alci-calamares
+alci-calamares-config
+alci-dwm-git
+base-devel
+dex
+git
+libxinerama
+make
+network-manager-applet
+vim
+xorg-xkill
+xorg-xrdb
+xterm

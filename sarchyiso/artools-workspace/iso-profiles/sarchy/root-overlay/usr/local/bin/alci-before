@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+echo "#################################"
+echo "Start alci-before"
+echo "#################################"
+
+echo "Populate Core Team keys"
+echo "#################################"
+pacman-key --init
+pacman-key --populate artix
+pacman-key --populate archlinux
+
+echo "Set Sarchy theme for grub"
+echo "#################################"
+sed -i 's|^GRUB_THEME=.*|GRUB_THEME="/usr/share/grub/themes/sarchy/theme.txt"|' /etc/default/grub
+sed -i 's/^GRUB_DISTRIBUTOR=.*/GRUB_DISTRIBUTOR="Sarchy"/' /etc/default/grub
+
+echo "#################################"
+echo "End alci-before"
+echo "#################################"
+rm /usr/local/bin/alci-before
+

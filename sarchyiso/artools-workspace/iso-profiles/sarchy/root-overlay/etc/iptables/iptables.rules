@@ -1,0 +1,26 @@
+# Sarchy Linux - Security First Firewall
+# Default-deny stateful firewall
+# Load with: iptables-restore < /etc/iptables/iptables.rules
+
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+
+# Allow loopback
+-A INPUT -i lo -j ACCEPT
+
+# Allow established/related connections
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+# Allow SSH (adjust port if needed)
+-A INPUT -p tcp --dport 22 -j ACCEPT
+
+# Allow ICMP (ping, diagnostics)
+-A INPUT -p icmp --icmp-type echo-request -j ACCEPT
+
+# Log and drop everything else
+-A INPUT -m limit --limit 5/min -j LOG --log-prefix "IPTables-Dropped: " --log-level 4
+-A INPUT -j DROP
+
+COMMIT

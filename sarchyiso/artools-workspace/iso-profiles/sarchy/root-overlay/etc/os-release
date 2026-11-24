@@ -1,0 +1,10 @@
+NAME="Sarchy"
+PRETTY_NAME="Sarchy Linux"
+ID=sarchy
+ID_LIKE=artix arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;255;100;0"
+HOME_URL="https://github.com/gt-ayush/Sarchy-iso"
+SUPPORT_URL="https://github.com/gt-ayush/Sarchy-iso/issues"
+BUG_REPORT_URL="https://github.com/gt-ayush/Sarchy-iso/issues"
+LOGO=sarchy

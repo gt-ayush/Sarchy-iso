@@ -23,7 +23,7 @@ All six Goldfish lenses were requested but could not execute: this session is it
 
 ## Overview
 
-Sarchy-iso builds a bootable Artix Linux ISO with a graphical Calamares installer, using `artools` inside Docker (`docker-build.sh`, `Dockerfile`) or on the host (`setup.sh`). The live session is defined in `artixiso/artools-workspace/iso-profiles/base/profile.yaml`: user `liveuser` (password `liveuser`), `autologin: true`, services including `sddm` and `agetty-tty1`, and packages `sddm`, `xorg-server`, `xorg-xinit`, plus a partial Xfce set (`xfce4-panel`, `xfdesktop`, `xfce4-session`, `xfwm4`, `xfce4-settings`, `xfce4-terminal`). Files meant to override the built image live in `base/root-overlay/`.
+Sarchy-iso builds a bootable Artix Linux ISO with a graphical Calamares installer, using `artools` inside Docker (`docker-build.sh`, `Dockerfile`) or on the host (`setup.sh`). The live session is defined in `sarchyiso/artools-workspace/iso-profiles/sarchy/profile.yaml`: user `liveuser` (password `liveuser`), `autologin: true`, services including `sddm` and `agetty-tty1`, and packages `sddm`, `xorg-server`, `xorg-xinit`, plus a partial Xfce set (`xfce4-panel`, `xfdesktop`, `xfce4-session`, `xfwm4`, `xfce4-settings`, `xfce4-terminal`). Files meant to override the built image live in `sarchy/root-overlay/`.
 
 Intended end state: on boot, `liveuser` is logged in automatically and a graphical desktop is already running. Reported reality: neither autologin nor the GUI works.
 
@@ -49,7 +49,7 @@ If SDDM starts, it typically owns virtual terminal 1 (tty1); agetty on tty1 then
 The rootfs package list has Xfce pieces but no `xfce4` meta-package and no guarantee that `startxfce4` or a usable session file exists. `xorg-xinit` is present, but there is no `.xinitrc` anywhere in the overlay, and no mechanism to launch `startx` after console autologin. There is also no polkit/dbus user-session guarantee beyond what packages pull in as dependencies.
 
 ### 5. Customization hook is dead code
-`build.sh` `_make_customize_chroot()` runs `base/root-overlay/root/customize_chroot.sh` if it exists. The overlay contains only `etc/` and `usr/` — there is no `root/` directory, so `customize_chroot.sh` is missing and the hook silently does nothing. No post-rootfs customization runs at build time.
+`build.sh` `_make_customize_chroot()` runs `sarchy/root-overlay/root/customize_chroot.sh` if it exists. The overlay contains only `etc/` and `usr/` — there is no `root/` directory, so `customize_chroot.sh` is missing and the hook silently does nothing. No post-rootfs customization runs at build time.
 
 ### 6. `alci-final` deletes the live user after install
 `root-overlay/usr/local/bin/alci-final` line 33 runs `userdel --remove liveuser`. This is expected for the installed system (the installer removes the live user), but it means autologin configuration only matters for the live ISO session itself, not for the installed system. The fix should not try to make the installed system autologin.
@@ -119,14 +119,14 @@ The rootfs package list has Xfce pieces but no `xfce4` meta-package and no guara
 Agree on init system (recommend openrc, per `build.sh` line 6), autologin path (recommend SDDM), and session-name verification method. No file edits yet.
 
 ### Stage 2 — Patch the build configuration
-- `artixiso/artools-workspace/iso-profiles/base/profile.yaml`:
+- `sarchyiso/artools-workspace/iso-profiles/sarchy/profile.yaml`:
   - Add `sddm-openrc` and `elogind-openrc` to `packages-init.openrc`.
   - Decide whether `agetty-tty1` stays in `live-session.services` (keep only if a text VT getty is wanted alongside SDDM; remove if SDDM owns tty1).
-- `artixiso/artools-workspace/iso-profiles/base/root-overlay/etc/sddm.conf.d/autologin.conf`:
+- `sarchyiso/artools-workspace/iso-profiles/sarchy/root-overlay/etc/sddm.conf.d/autologin.conf`:
   - Set `Session=` to the verified xsessions desktop name.
-- `artixiso/artools-workspace/iso-profiles/base/root-overlay/etc/runit/sv/agetty-tty1/`:
+- `sarchyiso/artools-workspace/iso-profiles/sarchy/root-overlay/etc/runit/sv/agetty-tty1/`:
   - If SDDM is chosen, remove `--autologin` from `conf`/`run` or disable the service so it does not fight SDDM on tty1.
-- Consider adding `base/root-overlay/root/customize_chroot.sh` if any post-rootfs customization is needed (currently the hook at `build.sh:109` is skipped because the file is missing).
+- Consider adding `sarchy/root-overlay/root/customize_chroot.sh` if any post-rootfs customization is needed (currently the hook at `build.sh:109` is skipped because the file is missing).
 
 ### Stage 3 — Add a visible fallback so failure is not silent
 - Add `/etc/skel/.xinitrc` (or equivalent) that launches `startxfce4`, and a profile hook that runs `startx` on tty1 if SDDM is not running. This guarantees that if SDDM fails, the user still gets a graphical session instead of a black screen or a bare console.
