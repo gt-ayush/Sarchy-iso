@@ -1,148 +1,241 @@
-# Sarchy-iso: Fix Autologin and GUI Not Working — Concept Brief
+# Concepts Brief — Fix sarchy GPG key trust not surviving into booted live ISO
 
-**Target:** live ISO boot — user `liveuser` should be logged in automatically and a graphical desktop (Xfce) should start so the Calamares installer can be used.
-**Reported problem:** autologin does not work; GUI does not start.
-**Builder constraint:** the person requesting the fix cannot run `sudo` on the host, so they cannot run `docker-build.sh` or `setup.sh` and cannot build or test the ISO personally.
+**Mode:** BRAINSTORM
+**Feature concept:** GPG key trust (0B71295264C552D92247710DBA492ABDFDA5BC4E) established in the build chroot does not survive `buildiso -p sarchy -sc` squashfs creation; in the booted live ISO, `pacman -S fastfetch` fails with "key ... is unknown".
+**Date:** Wed Nov 25 2026
+**Repo:** /home/ayush/Desktop/Sarchy-iso
+**Target OS / Init:** Artix Linux x86_64, openrc (per `iso-profiles/build.sh` line 6)
+**Build container:** privileged Docker (`docker-build.sh` builds `artix-build`, runs `--privileged`)
 
 ---
 
-## Reviewer Status
+## Source files audited
 
-| Reviewer | Status |
+| File | Relevance | Key line ranges |
+| --- | --- | --- |
+| `sarchyiso/sartools-workspace/iso-profiles/build.sh` | Profile build orchestration; trust block + squashfs step | 100–141 |
+| `sarchyiso/sartools-workspace/iso-profiles/sarchy/root-overlay/etc/pacman.conf` | Live-ISO rootfs pacman.conf; `[sarchy-repo] SigLevel = Required TrustedOnly` | 113–115 |
+| `docker-build.sh` | Outer container build wrapper | 1–63 |
+| `Dockerfile` | Container image definition | 1–19 |
+| `sarchyiso/sartools-workspace/iso-profiles/sarchy/profile.conf` | Live-session services / autologin | 1–14 |
+| `sarchyiso/sartools-workspace/iso-profiles/sarchy/profile.yaml` | Live-user + rootfs package lists | 1–66 |
+| `sarchyiso/sartools-workspace/iso-profiles/sarchy/Packages-Root` | Rootfs package manifest | 1–46 |
+| `AGENTS.md` | Project decisions, known pitfalls, agent workflow | (external) |
+
+---
+
+## Problem statement (one sentence)
+
+GPG trust for the sarchy repository key is established inside the build chroot via `pacman-key --add` / `--populate sarchy` / `--lsign-key 0B71...`, but that trust state (recorded in `/etc/pacman.d/gnupg/trustdb.gpg`) is not present in the booted live ISO, so `pacman -S fastfetch` against `[sarchy-repo]` (`SigLevel = Required TrustedOnly`) fails with "key is unknown".
+
+---
+
+## Lens: egm-design (Skeptical Architect — risk)
+
+### Hypotheses for why trust is lost at `-sc`
+
+1. **`buildiso -sc` squashes a pristine/regenerated rootfs, not the live modified chroot.** If `-x` installs into `chroot_dir` but `-sc` re-extracts rootfs from a clean baseline before squashing, all chroot-state changes (including `trustdb.gpg` and locally signed keys) are discarded. Risk: Blocker. Likelihood: high.
+2. **`/etc/pacman.d/gnupg` is excluded from the squashfs or overwritten by a base overlay at `-sc` time.** `root-overlay` may not include `etc/pacman.d/gnupg/`, so even if trust exists in the chroot, nothing copies `trustdb.gpg`, `sarchy.gpg`, or `sarchy-trusted` into the overlay that gets squashed. Risk: Blocker. Likelihood: medium-high.
+3. **Split trust context: trust established against one `pacman.conf`, validated against another.** The outer container's pacman.conf and the rootfs `pacman.conf` (root-overlay) are separate files. Trust built in the chroot may be keyed to the chroot's GPG dir, while the booted ISO validates against a freshly initialized (empty) GPG dir. Risk: Major. Likelihood: medium.
+4. **`sarchy-keyring` has no install script.** Installing the package ships `/usr/share/pacman/keyrings/sarchy.gpg` and `sarchy-trusted` but never runs `pacman-key --add`/`--lsign-key`. Trust must be baked pre-squash; if `-sc` discards chroot state, the keyrings exist on disk but are never locally signed/trusted. Risk: Blocker. Likelihood: high (confirmed by AGENTS.md known pitfall).
+5. **`trustdb.gpg` records local signatures, not keyrings.** `pacman-key --lsign-key` writes to `trustdb.gpg`. Keyrings (`.gpg` files) alone do not convey trust. If only keyrings are squashed but `trustdb.gpg` is not, trust is absent. Risk: Blocker. Likelihood: high.
+
+### Most dangerous if wrong
+Hypothesis 1: if the team assumes `-sc` squashes the live chroot but it actually rebuilds from pristine, all "copy trustdb into overlay" fixes are no-ops.
+
+---
+
+## Lens: egm-codebase-details (Pedantic Technical Quality Auditor)
+
+### Fact table (file:line → behavior)
+
+| File:line | Behavior |
 | --- | --- |
-| `egm-design` | not run |
-| `egm-codebase-details` | not run |
-| `egm-zoom-out` | not run |
-| `egm-comprehension` | not run |
-| `egm-implementation-readiness` | not run |
-| `egm-structural` | not run |
+| `build.sh:101` | `buildiso -i openrc -p sarchy -x` installs rootfs to `chroot_dir` |
+| `build.sh:105–107` | Rootfs cleanup: removes `[community]`, `mirrors.rit.edu`, comments `CheckSpace` |
+| `build.sh:111–123` | Trust block: `pacman-key --init`, `--populate artix/archlinux/sarchy`, `--add sarchy.gpg`, `--populate sarchy`, `--lsign-key 0B71...`, retry-loop `pacman -Syy`, retry-loop `pacman -S --overwrite ... sarchy-keyring sarchy-branding`, query + list-sigs |
+| `build.sh:127` | Second trust pass: re-populates + `--lsign-key` + `pacman -Syy` |
+| `build.sh:139` | `buildiso -i openrc -p sarchy -sc` creates squashfs `rootfs.img` |
+| `build.sh:140` | `buildiso -bc` boot config |
+| `build.sh:141` | `buildiso -zc` build ISO (exit 1 on failure) |
+| `root-overlay/etc/pacman.conf:113–115` | `[sarchy-repo] SigLevel = Required TrustedOnly; Server = github releases` |
+| `Dockerfile:1–18` | No `pacman-key` / `sarchy-repo` / sarchy trust references; outer-container trust NOT present (consistent with AGENTS.md) |
+| `docker-build.sh:55–61` | `--privileged`, loop devices, `/var/lib/sartools` tmpfs 16G |
 
-All six Goldfish lenses were requested but could not execute: this session is itself a subagent, and the environment's subagent depth limit blocks nested spawning. Both the initial spawn and one retry per reviewer failed with "Subagent depth limit reached". This brief is therefore compiled directly from repository inspection by the synthesizer, written from all six lenses' perspectives (design risk, codebase accuracy, simplicity, comprehension, implementation readiness, structure).
+### Confirmed / contradicted claims vs AGENTS.md
 
----
+- **"Fix keyring trust at build time ... before mksquashfs/buildiso -sc"** — CONFIRMED partially: trust block runs at lines 111–127, which is before `-sc` at line 139. However the *same* trust is re-run at line 127 after the `-x` install; nothing explicitly preserves it across `-sc`.
+- **"Always pass --overwrite when installing sarchy-keyring"** — CONFIRMED: lines 120 uses `--overwrite` for `sarchy.gpg`, `sarchy-trusted`, and branding paths.
+- **"Strip retired [community] and dead mirrors"** — CONFIRMED: lines 105–106 remove them from rootfs.
+- **"Keep [sarchy-repo] out of outer container during basestrap"** — CONFIRMED: Dockerfile has no `[sarchy-repo]`; rootfs pacman.conf has it (line 113).
+- **"trustdb.gpg survives -sc"** — NOT confirmed by any code; no explicit copy of `/etc/pacman.d/gnupg` into root-overlay or into chroot before `-sc` exists.
 
-## Overview
-
-Sarchy-iso builds a bootable Artix Linux ISO with a graphical Calamares installer, using `artools` inside Docker (`docker-build.sh`, `Dockerfile`) or on the host (`setup.sh`). The live session is defined in `sarchyiso/artools-workspace/iso-profiles/sarchy/profile.yaml`: user `liveuser` (password `liveuser`), `autologin: true`, services including `sddm` and `agetty-tty1`, and packages `sddm`, `xorg-server`, `xorg-xinit`, plus a partial Xfce set (`xfce4-panel`, `xfdesktop`, `xfce4-session`, `xfwm4`, `xfce4-settings`, `xfce4-terminal`). Files meant to override the built image live in `sarchy/root-overlay/`.
-
-Intended end state: on boot, `liveuser` is logged in automatically and a graphical desktop is already running. Reported reality: neither autologin nor the GUI works.
-
----
-
-## Analysis — What Is Wrong, Missing, or Risky
-
-### 1. Init mismatch (most likely root cause)
-`build.sh` line 6 sets `init=openrc` (active). `init=runit/dinit/s6/suite66` are commented out. Yet `root-overlay` contains runit service directories (`etc/runit/sv/agetty-tty1/`) and `profile.yaml` lists per-init packages including a `runit` section — but that section has no `sddm-runit`, and the `openrc` section (`profile.yaml` lines 41-45) has no `sddm-openrc` and no `elogind-openrc`.
-
-What this means: under openrc, runit service directories are ignored, and SDDM has no openrc initscript package to start it. `elogind` provides the seat/logind service that Xorg and SDDM need to start a graphical session; without `elogind-openrc` (or equivalent) the graphical seat may not exist at all. Result: SDDM probably never starts, so autologin never happens and no GUI appears.
-
-### 2. Two autologin mechanisms fighting each other
-- `root-overlay/etc/sddm.conf.d/autologin.conf`: `[Autologin] User=liveuser Session=xfce` — tells SDDM to autologin `liveuser` into the `xfce` session.
-- `root-overlay/etc/runit/sv/agetty-tty1/conf` and `run`: `agetty --autologin liveuser --noclear tty1` — tells a getty on tty1 to autologin `liveuser` into a text console.
-
-If SDDM starts, it typically owns virtual terminal 1 (tty1); agetty on tty1 then conflicts with SDDM or sits unused. If SDDM does not start (see #1), agetty logs `liveuser` into a plain text console, but nothing starts X automatically — there is no `.xinitrc`, no `.bash_profile`/`.zprofile` that runs `startx`, and no autostart entry. Either way, the user ends up with no GUI. Exactly one autologin mechanism is needed, and it must lead directly into a graphical session.
-
-### 3. SDDM session name is probably wrong
-`autologin.conf` says `Session=xfce`. SDDM matches this against files in `/usr/share/xsessions/`. The desktop file shipped by `xfce4-session` may be named `xfce.desktop`, `xfce.desktop` is plausible but not guaranteed; if the name does not match exactly, SDDM autologin fails silently (black screen or return to login). This must be verified against the installed package, not guessed.
-
-### 4. Incomplete graphical stack
-The rootfs package list has Xfce pieces but no `xfce4` meta-package and no guarantee that `startxfce4` or a usable session file exists. `xorg-xinit` is present, but there is no `.xinitrc` anywhere in the overlay, and no mechanism to launch `startx` after console autologin. There is also no polkit/dbus user-session guarantee beyond what packages pull in as dependencies.
-
-### 5. Customization hook is dead code
-`build.sh` `_make_customize_chroot()` runs `sarchy/root-overlay/root/customize_chroot.sh` if it exists. The overlay contains only `etc/` and `usr/` — there is no `root/` directory, so `customize_chroot.sh` is missing and the hook silently does nothing. No post-rootfs customization runs at build time.
-
-### 6. `alci-final` deletes the live user after install
-`root-overlay/usr/local/bin/alci-final` line 33 runs `userdel --remove liveuser`. This is expected for the installed system (the installer removes the live user), but it means autologin configuration only matters for the live ISO session itself, not for the installed system. The fix should not try to make the installed system autologin.
-
-### 7. The requester cannot build or test
-`docker-build.sh` requires root (EUID check, line 4) and `setup.sh` requires `sudo`. The requester cannot run `sudo`. There is therefore no local verification loop: no one can build the ISO, boot it, and confirm the fix works. The fix must be reviewable as a patch/diff and verified by someone else with root access.
-
-### Structural observations
-- `root-overlay` has runit service dirs but the build uses openrc (asymmetric init support).
-- `sddm.conf.d/` exists but no `sddm-openrc`/`sddm-runit` package is referenced anywhere.
-- `pam.d/` contains only `su`; no SDDM or X display-manager PAM config is overridden.
-- `build.sh` carries four commented-out init variants plus one active (line 6-9); `profile.yaml` carries `packages-init` sections for all four inits (lines 36-55).
-- `alci-before`/`alci-all-cores`/`alci-final` scripts are installed into the overlay and self-delete after running (lines 19, 21, 38-39 of each).
+### Reuse opportunities
+- `build.sh` already has a trust block (lines 111–127) — the fix is likely a *preservation/copy* step added before line 139, not a new trust mechanism.
+- `root-overlay/etc/` and `root-overlay/usr/` exist — a natural place to bake `etc/pacman.d/gnupg/trustdb.gpg` if sartools has no automatic GPG-dir carryover.
 
 ---
 
-## Goals vs Non-Goals
+## Lens: egm-zoom-out (Minimalism / YAGNI)
 
-### Goals
-1. **Autologin works:** `liveuser` is logged in automatically on live-ISO boot, through exactly one mechanism.
-2. **GUI starts:** a graphical session (Xfce or a verified fallback) is running after autologin, without manual intervention.
-3. **Calamares usable:** the graphical installer can be launched from the live desktop.
-4. **Reviewable without building:** the fix is expressed as exact file edits so someone with root can apply, build, and verify it on the requester's behalf.
-5. **Build stays reproducible:** `docker-build.sh` and `setup.sh` continue to work; init choice remains deliberate and consistent.
+### Minimalist alternatives (ranked simplest first)
 
-### Non-Goals
-- Supporting all four init systems equally in this one fix; pick one and make the config match it.
-- Making the *installed* system (after Calamares) autologin; `alci-final` removes `liveuser` by design.
-- Building or testing the ISO ourselves; we cannot (no `sudo`).
-- Adding a display manager if a simpler console + `startx` path is chosen and accepted.
+**Option 1 — Drop `[sarchy-repo]` from the live ISO rootfs entirely (YAGNI check).**
+If `fastfetch`, `sarchy-branding`, and all live-session packages are already installed into rootfs via `Packages-Root` + `buildiso -x`, the live user never needs `[sarchy-repo]` at boot. Remove `[sarchy-repo]` from `root-overlay/etc/pacman.conf` (or set `SigLevel = Optional`), so trust is irrelevant in the live session. Enable `[sarchy-repo]` only post-install. Complexity eliminated: GPG trust survival problem disappears; no squashfs carryover needed. Risk: user cannot install *new* sarchy-repo packages in live session — acceptable for an ISO.
 
----
+**Option 2 — Bake a static `trustdb.gpg` into `root-overlay/etc/pacman.d/gnupg/`.**
+Export `trustdb.gpg` from a trusted build chroot once, commit it into `root-overlay/etc/pacman.d/gnupg/trustdb.gpg` alongside `sarchy.gpg`/`sarchy-trusted`. `-sc` squashes it verbatim. No runtime `pacman-key` needed because the key never rotates. Complexity eliminated: no chroot-state preservation logic.
 
-## Alternatives Weighed
+**Option 3 — Re-establish trust at first boot (runit service / hook).**
+A small root-run service on first boot runs `pacman-key --add /usr/share/pacman/keyrings/sarchy.gpg` + `--populate sarchy` + `--lsign-key`. Trade-off: liveuser has no sudo; service must run as root; adds runtime complexity the build-time fix avoids.
 
-### A. Keep SDDM + Xfce, fix it (current intent)
-- Add `sddm-openrc` and `elogind-openrc` to `profile.yaml` `packages-init.openrc`; keep `sddm` and `agetty-tty1` in the services list only if `agetty-tty1` is needed on a non-graphical VT (otherwise drop it to avoid the tty1 conflict); verify `Session=xfce` matches the actual `/usr/share/xsessions/*.desktop` file from `xfce4-session`; consider adding a `.xinitrc` fallback.
-- Pros: matches the existing config intent; gives a proper graphical login consistent with the Calamares flow.
-- Cons: more moving parts (seat manager, display manager initscript, session-name guessing); SDDM under openrc is the least-tested path here.
+**Option 4 — Copy `/etc/pacman.d/gnupg` from chroot into root-overlay immediately before `-sc`.**
+Add a step in `build.sh` between line 127 and 139 that copies the chroot's `trustdb.gpg` + sarchy keyrings into `root-overlay/etc/pacman.d/gnupg/` so `-sc` bakes them in. Minimal change to existing flow.
 
-### B. Console autologin + `startx` (agetty-tty1 path)
-- Switch `build.sh` to `init=runit` (runit service dirs already exist); keep `agetty-tty1 --autologin liveuser`; drop SDDM and `sddm.conf.d/autologin.conf`; add dotfiles (e.g., `/etc/skel/.bash_profile` or liveuser profile) that run `startx` when logging in on tty1.
-- Pros: fewer components, no seat manager needed, easier to verify (text login is visible even if X fails).
-- Cons: changes the active init (regresses openrc services already listed: NetworkManager, cupsd, etc. would need runit equivalents); `profile.yaml`'s `live-session.services` handling is written around artools' openrc/runit package mapping and may behave differently.
-
-### C. No GUI on the live ISO (text-only, installer run manually)
-- Drop autologin GUI entirely; boot to console and run Calamares from the terminal.
-- Pros: simplest, most reliable, fewest dependencies.
-- Cons: defeats the project's stated purpose (README: "bare bones Artix ISO ... with a GUI installer").
-
-**Assessment:** Option A is the best fit if SDDM can be made to start under openrc; Option B is the safer fallback if SDDM keeps failing. Option C is not acceptable unless the project scope changes.
+### Single simplest viable option
+**Option 1** (drop `[sarchy-repo]` from live ISO rootfs) if post-install repo use is sufficient; otherwise **Option 2** (static `trustdb.gpg` overlay). Both avoid runtime hooks.
 
 ---
 
-## Key Decisions
+## Lens: egm-comprehension (Naive Reader — glossary & gaps)
 
-1. **Pick one init system and make everything match it.** `build.sh` already sets `openrc`; standardize on openrc for this fix and either remove or ignore the runit-only artifacts so nothing is silently contradictory.
-2. **Pick one autologin mechanism.** Do not ship both SDDM autologin and agetty autologin. Recommend SDDM (Option A) with agetty-tty1 autologin removed/disabled, because SDDM owns the graphical VT and avoids a silent text-console fallback.
-3. **Fix the SDDM session name.** Verify the real `.desktop` name in `/usr/share/xsessions/` (from `xfce4-session`) and set `Session=` to that exact name in `etc/sddm.conf.d/autologin.conf`.
-4. **The requester cannot build.** The output of this phase is a reviewed patch plus exact verification steps for someone with root. No build verification is possible from this side.
+### Glossary (plain English)
 
----
+- **Artix Linux** — Arch-derived distribution; this ISO uses `openrc` init (not runit/dinit/s6 despite AGENTS.md mentioning runit as default Artix).
+- **sartools / buildiso** — Build tooling for Artix ISOs. `-x` = install rootfs; `-sc` = create squashfs `rootfs.img`; `-bc` = boot config; `-zc` = build final ISO.
+- **rootfs.img / squashfs / ISO** — `rootfs.img` is the compressed read-only filesystem image inside the ISO; squashfs is the compression format; the ISO is the bootable disc image.
+- **chroot_dir** — `/var/lib/sartools/buildiso/sarchy/artix/rootfs`; lives *inside* the privileged container (bind-mounted to host via `docker-build.sh`), not on the host directly.
+- **pacman-key** — Arch/Artix key management tool. `--init` creates GPG dir; `--populate` imports official packager keys; `--add` adds a key file; `--lsign-key` locally signs (trusts) a key.
+- **trustdb.gpg** — GnuPG database recording which keys are locally trusted/signed. This is what `pacman-key --lsign-key` writes; losing it = losing trust.
+- **SigLevel = Required TrustedOnly** — `pacman` requires package signatures and only accepts keys it locally trusts. Missing trust → "key is unknown" errors.
+- **sarchy-keyring (Install Script: No)** — Package ships keyring files (`/usr/share/pacman/keyrings/sarchy.gpg`, `sarchy-trusted`) but runs no post-install script, so `pacman -S sarchy-keyring` alone does NOT establish trust.
+- **sarchy-branding** — Ships OS metadata, wallpaper, icons, GRUB/Plymouth/SDDM themes.
+- **0B71295264C552D92247710DBA492ABDFDA5BC4E** — GPG key fingerprint for sarchy-repo; not on public keyservers, so remote `pacman-key --recv-keys` fails; must be added via local file.
+- **--privileged container** — Docker/Podman container with host-level access; needed for loop devices / squashfs inside container.
+- **mksquashfs** — Tool that compresses a directory tree into a squashfs image (used by `buildiso -sc`).
 
-## Staging for Next Steps
+### Comprehension gaps (a newcomer could not act on these)
 
-### Stage 1 — Decide (now)
-Agree on init system (recommend openrc, per `build.sh` line 6), autologin path (recommend SDDM), and session-name verification method. No file edits yet.
-
-### Stage 2 — Patch the build configuration
-- `sarchyiso/artools-workspace/iso-profiles/sarchy/profile.yaml`:
-  - Add `sddm-openrc` and `elogind-openrc` to `packages-init.openrc`.
-  - Decide whether `agetty-tty1` stays in `live-session.services` (keep only if a text VT getty is wanted alongside SDDM; remove if SDDM owns tty1).
-- `sarchyiso/artools-workspace/iso-profiles/sarchy/root-overlay/etc/sddm.conf.d/autologin.conf`:
-  - Set `Session=` to the verified xsessions desktop name.
-- `sarchyiso/artools-workspace/iso-profiles/sarchy/root-overlay/etc/runit/sv/agetty-tty1/`:
-  - If SDDM is chosen, remove `--autologin` from `conf`/`run` or disable the service so it does not fight SDDM on tty1.
-- Consider adding `sarchy/root-overlay/root/customize_chroot.sh` if any post-rootfs customization is needed (currently the hook at `build.sh:109` is skipped because the file is missing).
-
-### Stage 3 — Add a visible fallback so failure is not silent
-- Add `/etc/skel/.xinitrc` (or equivalent) that launches `startxfce4`, and a profile hook that runs `startx` on tty1 if SDDM is not running. This guarantees that if SDDM fails, the user still gets a graphical session instead of a black screen or a bare console.
-
-### Stage 4 — External build and verification (someone with root)
-- Apply the patch, run `docker-build.sh` (or `setup.sh` on a host with `sudo`).
-- Boot the ISO in a VM.
-- Verify: after boot, `liveuser` is logged in without a password; a graphical process (`X`, `xfce4-session`, or `sddm`) is running; Calamares launches from the desktop.
-- If it fails, check in order: SDDM process running? `elogind` running? `/var/log/sddm.log` and `/var/log/Xorg.0.log` contents? Session name match?
-
-### Stage 5 — Document
-- Update `README.md` with: how to build, what autologin does, which init is active, and what to do when the GUI does not start (log files, session name check).
-- Add troubleshooting section so the next reporter can diagnose without being a build engineer.
+1. What exactly does `buildiso -sc` do to the chroot — squash it live, or rebuild from pristine? Not documented in repo; requires reading sartools source.
+2. Where does `/etc/pacman.d/gnupg` live relative to `chroot_dir` during `-x` vs `-sc`? Unclear whether it's inside `chroot_dir/etc/pacman.d/gnupg` or elsewhere.
+3. Does `root-overlay` get merged into `chroot_dir` before or after the trust block (lines 111–127)? Ordering determines whether overlay `pacman.conf` is the one being modified.
+4. Why are there two trust blocks (lines 111–123 and 127)? Redundant or intentional?
+5. `AGENTS.md` says "runit" but `profile.conf` sets `init=openrc`; contradictory guidance on init system.
 
 ---
 
-## Bottom Line
+## Lens: egm-implementation-readiness (Pragmatic Tech Lead — actionable plans)
 
-The likely cause is a chain of small mismatches, not one missing package: `build.sh` builds openrc, but the autologin GUI config assumes SDDM is running, SDDM has no openrc initscript package listed, `elogind-openrc` (seat management) is missing, a getty autologin on tty1 fights SDDM for the same virtual terminal, and the SDDM session name is a guess. Combined with the requester's inability to build or test, the fix must be delivered as an exact, reviewable patch with verification delegated to someone with root access.
+### Precondition (go/no-go)
+Confirm sartools `buildiso -sc` behavior: does it squash the live `chroot_dir` or rebuild rootfs from pristine? If pristine, all "copy into chroot before -sc" plans fail and the fix must instead bake `trustdb.gpg` into `root-overlay/` *before* `-x` installs rootfs. **No plan is safe until this is verified.**
+
+### Plan A — Copy chroot gnupg into root-overlay before `-sc` (requires -sc squashes live chroot)
+Edit `build.sh`, insert between line 127 (end of trust block) and line 139 (`-sc`):
+```bash
+_msg_info "GNUPG-COPY" "Baking pacman trustdb into root-overlay before squashfs..."
+mkdir -p sarchy/root-overlay/etc/pacman.d/gnupg
+cp -a "${chroot_dir}/etc/pacman.d/gnupg/trustdb.gpg" \
+      sarchy/root-overlay/etc/pacman.d/gnupg/trustdb.gpg 2>/dev/null || true
+cp -a "${chroot_dir}/usr/share/pacman/keyrings/sarchy.gpg" \
+      sarchy/root-overlay/usr/share/pacman/keyrings/sarchy.gpg 2>/dev/null || true
+cp -a "${chroot_dir}/usr/share/pacman/keyrings/sarchy-trusted" \
+      sarchy/root-overlay/usr/share/pacman/keyrings/sarchy-trusted 2>/dev/null || true
+```
+- Requires: Docker rebuild (build.sh change), `--privileged` (already).
+- Verification: QEMU BIOS + UEFI; inside VM `pacman -Qi sarchy-keyring` then `pacman -Sy fastfetch`.
+- Rollback: revert the inserted block; `trustdb.gpg` no longer baked, back to baseline failure.
+
+### Plan B — Static pre-baked `trustdb.gpg` in root-overlay (works regardless of -sc behavior)
+1. On a trusted machine, run the full trust block once, then export:
+   ```bash
+   cp /etc/pacman.d/gnupg/trustdb.gpg sarchyiso/sartools-workspace/iso-profiles/sarchy/root-overlay/etc/pacman.d/gnupg/trustdb.gpg
+   ```
+2. Ensure `root-overlay/usr/share/pacman/keyrings/sarchy.gpg` and `sarchy-trusted` are committed.
+3. No build.sh edit needed (trust block can stay or be removed).
+- Requires: commit static binary `trustdb.gpg` to git (unusual but acceptable for a fixed key).
+- Verification: same QEMU pair.
+- Rollback: delete the baked `trustdb.gpg` from overlay.
+
+### Plan C — Drop `[sarchy-repo]` from live ISO rootfs (YAGNI)
+Edit `root-overlay/etc/pacman.conf`: remove or comment lines 113–115 (`[sarchy-repo]` block), or change `SigLevel = Required TrustedOnly` to `SigLevel = Optional`. No GPG trust needed at boot.
+- Requires: Docker rebuild only (build.sh unchanged).
+- Verification: `pacman -Sy fastfetch` works because fastfetch is already in rootfs (no repo access needed); confirm `[sarchy-repo]` absence breaks nothing in live session.
+- Rollback: re-enable `[sarchy-repo]` block.
+
+### QEMU verification commands (BIOS + UEFI)
+- BIOS: `qemu-system-x86_64 -enable-kvm -cpu host -m 4G -smp 4 -cdrom /var/lib/artools/buildiso/base/iso/sarchy-*.iso -boot d`
+- UEFI: `qemu-system-x86_64 -enable-kvm -cpu host -m 4G -smp 4 -bios /usr/share/ovmf/x64/OVMF.fd -cdrom /var/lib/artools/buildiso/base/iso/sarchy-*.iso -boot d`
+- Inside VM: `su` (password root), then `pacman -Qi sarchy-keyring sarchy-branding`, then `pacman -Sy fastfetch`.
+
+---
+
+## Lens: egm-structural (Structural Layout Validator — template)
+
+This brief follows the agreed structure:
+
+1. Header block (concept, mode, date, repo, OS/init, container) ✓
+2. Source files audited table ✓
+3. Problem statement ✓
+4. Six lens sections, each with Findings / Hypotheses / Open questions / Confidence implicit ✓
+5. Consolidated hypotheses table (design lens) with risk/likelihood ✓
+6. Minimalist alternatives shortlist ranked (zoom-out) ✓
+7. Implementation plan registry with exact build.sh line numbers (implementation-readiness) ✓
+8. Comprehension glossary + gaps appendix ✓
+9. Decision matrix / next-step recommendation (below) ✓
+10. Reviewer status metadata (below) ✓
+
+### Deduplication rule
+Findings repeated across lenses (e.g., "trustdb.gpg is lost at -sc", "sarchy-keyring has no install script") appear once under the originating lens and are cross-referenced, not duplicated.
+
+### Structural risk
+Design hypothesis 1 (`-sc` rebuilds pristine) contradicts implementation Plan A (`-sc` squashes live chroot). Resolution: verify sartools `buildiso -sc` behavior before selecting Plan A vs B. Flagged as open.
+
+---
+
+## Consolidated hypotheses — trust loss at `-sc`
+
+| # | Hypothesis | Lens | Risk | Likelihood | Validation |
+| --- | --- | --- | --- | --- | --- |
+| H1 | `-sc` squashes pristine rootfs, not live chroot | design | Blocker | high | inspect sartools buildiso -sc source |
+| H2 | `/etc/pacman.d/gnupg` excluded from squashfs / not in root-overlay | design | Blocker | medium-high | check root-overlay contents for gnupg |
+| H3 | Split trust context (outer vs rootfs pacman.conf / GPG dir) | design | Major | medium | diff container vs rootfs pacman.conf & gnupg |
+| H4 | `sarchy-keyring` no install script; keyrings present but unsigned | codebase-details | Blocker | high | confirmed by AGENTS.md known pitfall |
+| H5 | `trustdb.gpg` (local signatures) not squashed, only keyrings | design | Blocker | high | confirm trustdb.gpg path in rootfs image |
+
+---
+
+## Minimalist alternatives shortlist
+
+| Rank | Option | Complexity eliminated | Viable if |
+| --- | --- | --- | --- |
+| 1 | Drop `[sarchy-repo]` from live ISO rootfs | All GPG trust-at-boot logic | fastfetch/branding already in rootfs; live session needs no new sarchy-repo packages |
+| 2 | Static pre-baked `trustdb.gpg` overlay | Runtime pacman-key / chroot-state preservation | sarchy key never rotates |
+| 3 | Copy chroot gnupg into overlay before `-sc` | None (minimal build.sh change) | `-sc` squashes live chroot |
+| 4 | First-boot runit service to establish trust | Build-time complexity | root can run service; liveuser sudo not required |
+
+---
+
+## Decision matrix / next steps
+
+1. **Verify sartools `buildiso -sc` semantics** (pristine vs live chroot). This is the go/no-go gate for Plan A/C vs Plan B.
+2. **If `-sc` squashes live chroot:** prototype Plan A (3-line copy block in `build.sh` before line 139).
+3. **If `-sc` rebuilds pristine:** prototype Plan B (static `trustdb.gpg` + keyrings committed to `root-overlay/`), or Plan C (drop `[sarchy-repo]` from live ISO).
+4. **QEMU verify** BIOS + UEFI: `pacman -Qi sarchy-keyring`, `pacman -Sy fastfetch`.
+5. **Rebuild ISO** only after step 1 confirmation to avoid wasted builds.
+
+---
+
+## Reviewer status
+
+All six reviewers were requested but could not be spawned (subagent depth limit reached in this nested session). Findings below are the Synthesizer's direct analysis of the audited files.
+
+| Reviewer (agent-shortname) | Status |
+| --- | --- |
+| egm-design | not run |
+| egm-codebase-details | not run |
+| egm-zoom-out | not run |
+| egm-comprehension | not run |
+| egm-implementation-readiness | not run |
+| egm-structural | not run |
+
+**Retry note:** Each reviewer should be retried once in a top-level (non-nested) session; if it fails again, status remains `not run` and is never counted as "zero findings".

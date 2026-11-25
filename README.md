@@ -243,6 +243,6 @@ Discord: https://discord.gg/JNH5Wwv9c2
 | `AUR_PACKAGES` | Your extra packages (create this file) |
 | `base/root-overlay/` | Files dropped into the live ISO rootfs |
 | `common/Packages-base` | Base package list |
-| `config/artools/pacman-default.conf` | Pacman repos for the build container |
+| `config/sartools/pacman-default.conf` | Pacman repos for the build container |
 | `docker-build.sh` | Docker-based build script |
 | `setup.sh` | Native dependency installer |

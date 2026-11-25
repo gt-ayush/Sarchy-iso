@@ -15,7 +15,7 @@ _group="$(getent group "$_gid" | cut -d: -f1 | head -1)"
 _build="$(pwd)/build"
 _output="$(pwd)/Sarchy-Iso"
 
-_name="sarchy-$(grep '^init=' sarchyiso/artools-workspace/iso-profiles/build.sh | cut -d= -f2)"
+_name="sarchy-$(grep '^init=' sarchyiso/sartools-workspace/iso-profiles/build.sh | cut -d= -f2)"
 _version="$(date +%Y.%m.%d)"
 _arch="x86_64"
 _iso_filename="${_name}-${_version}-${_arch}.iso"
@@ -55,9 +55,9 @@ modprobe loop max_loop=32 2>/dev/null || true
 docker run --rm --privileged \
     --device /dev/loop-control \
     --mount type=bind,source=/dev,target=/dev \
-    --mount type=bind,source="$_build",target=/root/artools-workspace/iso \
+    --mount type=bind,source="$_build",target=/root/sartools-workspace/iso \
     --mount type=bind,source="$(pwd)/pacman-cache",target=/var/cache/pacman/pkg \
-    --tmpfs /var/lib/artools:size=16G,mode=0755 \
+    --tmpfs /var/lib/sartools:size=16G,mode=0755 \
     -t artix-build
 
 _finalize_build
